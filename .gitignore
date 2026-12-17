@@ -1,0 +1,7 @@
+dist/
+.DS_Store
+*.skill
+__pycache__/
+*.pyc
+.venv/
+BUILD-SPEC.md

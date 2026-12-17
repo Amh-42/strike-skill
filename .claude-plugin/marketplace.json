@@ -1,0 +1,21 @@
+{
+  "name": "strike",
+  "owner": {
+    "name": "Anwar Misbah"
+  },
+  "metadata": {
+    "description": "Fresh Upwork jobs you can win at your stage, each with a 60-word Loom script built from your own notes.",
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "strike",
+      "description": "Scans Upwork in your logged-in Chrome, keeps jobs posted in the last hours that you can win at your stage, ranks them, and writes a 5-line Loom script for each with proof from your Obsidian or markdown notes. Read-only: never applies or spends Connects.",
+      "source": "./",
+      "strict": false,
+      "skills": [
+        "./skills/strike"
+      ]
+    }
+  ]
+}
