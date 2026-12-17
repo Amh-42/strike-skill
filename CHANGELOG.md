@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0 · 2026-12-17
+
+- Apply panel: `strike.py panel [n]` serves a local page (127.0.0.1, token-guarded, standard library only) with each job's proposals against your max, Connects cost and balance, bid range and suggested bid, client checks, the Loom script with a copy button, the by-hand checks, and editable search limits.
+- `detail.js` reads the bid range and the "Hires" count from each job page. A job with a hire is dropped.
+- 32 unit tests.
+
 ## 1.0.0 · 2026-12-17
 
 First release.

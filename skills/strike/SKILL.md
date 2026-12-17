@@ -68,6 +68,9 @@ For each ranked job, `S proof "<3 to 6 key terms from the job>"`. It returns the
 - for those, the checks the user does by hand before spending Connects ([references/upwork.md](references/upwork.md) §Before you apply),
 - when to run again (fresh jobs go stale within hours; twice a day works).
 
+### 8. When the user is ready to apply
+When the user picks a job ("apply to 3", "open job 2"), run `S panel <n>` in the background. It serves a local page (127.0.0.1 only) and opens it in their browser: the job's proposals against their max, Connects cost and balance, the bid range with a suggested bid, client checks, the Loom script with a copy button, the by-hand checks, and their search limits, which they can edit and save. It closes after 30 idle minutes. The user clicks Apply on Upwork themselves.
+
 ## Scale
 - Everything about the user lives in the config: skills, terms, stage, weights, brain paths, offer, browser. Nothing here is tied to one person.
 - Change scoring with `weights` in the config, never the code ([references/scoring.md](references/scoring.md)).

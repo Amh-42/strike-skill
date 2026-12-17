@@ -4,7 +4,7 @@
 Engine for the strike agent skill. Python 3.9+, standard library only.
 State lives in ~/.config/strike/ (override with the STRIKE_HOME environment variable).
 
-Commands: init, config show|set, stage, terms, clip, stash, rank, proof, brain find, render, check, seen.
+Commands: init, config show|set, stage, terms, clip, stash, rank, proof, brain find, render, check, seen, panel.
 """
 import argparse
 import datetime as dt
@@ -1184,6 +1184,240 @@ def _date(s):
         return None
 
 
+# ---------------------------------------------------------------- panel
+
+# Limits the panel can edit: (key, label, type, hint)
+PANEL_SETTINGS = [
+    ("max_proposals", "Max proposals on a job", "number", "Jobs past this tier are skipped. Upwork tiers: 5, 10, 15, 20, 50."),
+    ("max_hours", "Max hours since posted", "number", "Upwork shows 24 to 48 h as 'yesterday': use 48 to include it."),
+    ("max_connects_per_job", "Max Connects per job", "number", "At first and early stages, pricier jobs are skipped."),
+    ("min_fit", "Min fit to your skills (0 to 1)", "number", "Lower finds more, with more noise."),
+    ("min_budget_fixed", "Min fixed budget ($)", "number", "Fixed-price jobs under this are skipped."),
+    ("min_rate_hourly", "Min hourly rate ($)", "number", "Hourly jobs whose top rate is under this are skipped."),
+    ("target", "Jobs per shortlist", "number", "How many ranked jobs to keep."),
+    ("connects_left", "Your Connects balance", "number", "Shown after each job's cost."),
+    ("avoid_countries", "Client countries to avoid", "list", "Names or 3-letter codes, comma-separated."),
+]
+MANUAL_CHECKS = [
+    "Past hires: a mix of countries and ratings. Skip if they hire one country or only Top Rated Plus.",
+    "Feedback text from past freelancers reads well, not just the stars.",
+    "New client with no history: the post is clear and specific.",
+    "You can deliver the offer in the O line on this job.",
+]
+
+
+def latest_shortlist(cfg):
+    folder = Path(cfg.get("out") or "~/Documents/strike").expanduser()
+    files = sorted(folder.glob("strike-*.md"), key=lambda p: p.stat().st_mtime, reverse=True)
+    return files[0] if files else None
+
+
+def parse_shortlist(path):
+    """{job_id: [coded lines]} from a filled shortlist file."""
+    scripts = {}
+    if not path:
+        return scripts
+    for block in re.split(r"^(?=## \d+ · )", path.read_text(encoding="utf-8"), flags=re.M):
+        m = re.search(r"~0[0-9a-z]+", block, re.I)
+        if block.startswith("## ") and m:
+            scripts[m.group(0)] = [l for l in block.splitlines() if re.match(r"^[HSPOA] \S", l)]
+    return scripts
+
+
+def job_checks(j, cfg, stage):
+    out = []
+    add = lambda level, text: out.append({"level": level, "text": text})
+    rng = proposals_range(j.get("proposals"))
+    cap = float(cfg.get("max_proposals") or MAX_PROPOSALS[stage])
+    if rng:
+        hi = rng[1]
+        add("ok" if hi <= 15 else "warn" if hi <= cap else "bad",
+            f"Proposals {proposals_label(rng)}: your max is {cap:.0f}." + (" Few rivals: apply now." if hi <= 5 else ""))
+    c, left = num(j.get("connects")), num(cfg.get("connects_left"))
+    if c is not None:
+        add("ok" if c <= float(cfg["max_connects_per_job"]) else "warn",
+            f"Costs {c:.0f} Connects" + (f", {left - c:.0f} left after." if left else "."))
+    if num(j.get("interviewing")):
+        add("warn", f"Client is already interviewing {num(j.get('interviewing')):.0f}.")
+    avg = num(j.get("bidAvg"))
+    if avg:
+        add("ok", f"Others bid ${num(j.get('bidLow')) or 0:.0f} to ${num(j.get('bidHigh')) or 0:.0f}, average ${avg:.0f}. "
+                  "Bid near the average, not the low.")
+    if avoided(j, cfg):
+        add("warn", "Client is in a country on your avoid list (hourly, so not dropped).")
+    if low_payer(j, cfg):
+        add("warn", "Client has hired many but spent little per hire.")
+    given = [float(x) for x in (j.get("givenRatings") or []) if isinstance(x, (int, float))]
+    if given:
+        g = sum(given) / len(given)
+        add("ok" if g >= float(cfg.get("min_given_rating") or 0) else "bad",
+            f"Client gives freelancers {g:.1f} stars on average ({len(given)} ratings).")
+    if j.get("verified") is True:
+        add("ok", "Payment verified.")
+    if j.get("questions"):
+        add("warn", "The proposal asks screening questions. Answer them; the Loom link goes in the cover letter.")
+    if j.get("partial"):
+        add("warn", "Some client fields were missing on the page.")
+    return out
+
+
+def _n(v, fmt="{:.0f}"):
+    v = num(v)
+    return fmt.format(v) if v is not None else None
+
+
+def panel_data(cfg):
+    ranked = load_json(state("ranked.json"), {}) or {}
+    stage = ranked.get("stage") or stage_of(cfg)
+    short = latest_shortlist(cfg)
+    scripts = parse_shortlist(short)
+    cap = int(cfg.get("max_proposals") or MAX_PROPOSALS[stage])
+    jobs = []
+    for i, j in enumerate(ranked.get("jobs", []), 1):
+        kind, val = job_budget(j)
+        h = j.get("hours_now", job_hours(j))
+        age = f"{max(1, round(h * 60))}m ago" if h < 1 else f"{round(h)}h ago"
+        c, left = num(j.get("connects")), num(cfg.get("connects_left"))
+        avg = num(j.get("bidAvg"))
+        given = [float(x) for x in (j.get("givenRatings") or []) if isinstance(x, (int, float))]
+        loc, place = client_place(j)
+        jobs.append({
+            "n": i, "id": j.get("id"), "title": j.get("title", ""), "url": j.get("url", ""), "why": j.get("why", ""),
+            "score": round(j.get("score", 0)), "age": age,
+            "proposals": proposals_label(proposals_range(j.get("proposals"))),
+            "script": scripts.get(j.get("id"), []),
+            "file": short.name if short else "",
+            "checks": job_checks(j, cfg, stage),
+            "stats": {
+                "proposals": j.get("proposals") or "?", "maxProposals": cap,
+                "connects": _n(c) or "?", "connectsAfter": int(left - c) if (c is not None and left) else None,
+                "maxConnects": cfg["max_connects_per_job"],
+                "suggestedBid": (f"${avg:.0f}" + ("/hr" if kind == "hourly" else "")) if avg else "?",
+                "bidRange": f"low ${num(j.get('bidLow')) or 0:.0f} · high ${num(j.get('bidHigh')) or 0:.0f}" if avg else "no bids shown",
+                "budget": short_money(val) if val else "?", "type": kind,
+                "age": age, "maxHours": cfg["max_hours"],
+                "interviewing": _n(j.get("interviewing")) or "?", "invites": _n(j.get("invites")),
+                "spent": short_money(j.get("spent_usd")) if j.get("spent_usd") is not None else "?",
+                "hires": _n(j.get("hires")), "hireRate": _n(j.get("hireRate"), "{:.0f}%"),
+                "rating": f"{num(j.get('client_rating')):.1f}" if num(j.get("client_rating")) else "no reviews",
+                "given": f"gives {sum(given) / len(given):.1f} stars" if given else "",
+                "country": (place[:3] if place[:3].isupper() else loc or place) or "?",
+                "memberSince": j.get("memberSince"),
+                "fit": f"{(j.get('signals') or {}).get('fit', 0):.2f}", "minFit": cfg.get("min_fit"),
+            },
+        })
+    settings = [{"key": k, "label": lab, "type": t, "hint": hint,
+                 "value": cfg.get(k) if cfg.get(k) is not None else (cap if k == "max_proposals" else "")}
+                for k, lab, t, hint in PANEL_SETTINGS]
+    return {"generated": (ranked.get("generated") or "")[:16].replace("T", " "), "stage": stage, "jobs": jobs,
+            "connectsLeft": cfg.get("connects_left") or 0, "settings": settings, "manual": MANUAL_CHECKS}
+
+
+def apply_settings(cfg, body):
+    """Validate panel edits and write them to the config. Returns the changed keys."""
+    allowed = {k: t for k, _, t, _ in PANEL_SETTINGS}
+    changed = {}
+    if not isinstance(body, dict):
+        raise ValueError("expected a JSON object")
+    for k, v in body.items():
+        if k not in allowed:
+            raise ValueError(f"not editable: {k}")
+        if allowed[k] == "list":
+            if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+                raise ValueError(f"{k} must be a list of text")
+            v = [x.strip()[:40] for x in v if x.strip()][:30]
+        else:
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v < 0 or v > 100000:
+                raise ValueError(f"{k} must be a number from 0 to 100000")
+            if k == "min_fit" and v > 1:
+                raise ValueError("min_fit must be from 0 to 1")
+            v = int(v) if float(v).is_integer() and k != "min_fit" else float(v)
+        if cfg.get(k) != v:
+            cfg[k] = changed[k] = v
+    if changed:
+        save_json(state("config.json"), cfg)
+    return changed
+
+
+def make_server(port=0, idle_minutes=30):
+    """A local-only server for the panel. A random token in the URL guards the API."""
+    import http.server
+    import secrets
+    import threading
+    import time
+    token = secrets.token_urlsafe(18)
+    page = (SKILL_DIR / "assets" / "panel.html").read_text(encoding="utf-8")
+    last = [time.time()]
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, code, body, ctype="application/json"):
+            data = body.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", f"{ctype}; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _authed(self):
+            return secrets.compare_digest(self.headers.get("X-Strike-Token", ""), token)
+
+        def do_GET(self):
+            last[0] = time.time()
+            path = self.path.split("?")[0]
+            if path == "/":
+                self._send(200, page, "text/html")
+            elif path == "/api/data":
+                if self._authed():
+                    self._send(200, json.dumps(panel_data(load_config())))
+                else:
+                    self._send(403, json.dumps({"error": "forbidden"}))
+            else:
+                self._send(404, json.dumps({"error": "not found"}))
+
+        def do_POST(self):
+            last[0] = time.time()
+            if self.path != "/api/config" or not self._authed():
+                return self._send(403, json.dumps({"error": "forbidden"}))
+            try:
+                n = min(int(self.headers.get("Content-Length", 0) or 0), 20000)
+                changed = apply_settings(load_config(), json.loads(self.rfile.read(n) or b"{}"))
+                self._send(200, json.dumps({"saved": changed}))
+            except (ValueError, json.JSONDecodeError) as e:
+                self._send(400, json.dumps({"error": str(e)}))
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+    def watchdog():
+        while True:
+            time.sleep(5)
+            if time.time() - last[0] > idle_minutes * 60:
+                srv.shutdown()
+                return
+
+    threading.Thread(target=watchdog, daemon=True).start()
+    return srv, token
+
+
+def cmd_panel(a):
+    import webbrowser
+    load_config()
+    srv, token = make_server(a.port, a.minutes)
+    url = f"http://127.0.0.1:{srv.server_address[1]}/?t={token}" + (f"#job-{a.job}" if a.job else "")
+    print(url, flush=True)
+    if not a.no_open:
+        webbrowser.open(url)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    print("panel closed", flush=True)
+
+
 # ---------------------------------------------------------------- cli
 
 def main(argv=None):
@@ -1244,6 +1478,13 @@ def main(argv=None):
     ck.set_defaults(fn=cmd_check)
 
     sub.add_parser("seen", help="record the shortlist so the next run skips it").set_defaults(fn=cmd_seen)
+
+    pn = sub.add_parser("panel", help="open the apply panel in the browser (local only)")
+    pn.add_argument("job", nargs="?", type=int, help="shortlist number to open first")
+    pn.add_argument("--port", type=int, default=0, help="default: any free port")
+    pn.add_argument("--minutes", type=int, default=30, help="close after this many idle minutes")
+    pn.add_argument("--no-open", action="store_true", help="print the URL without opening a browser")
+    pn.set_defaults(fn=cmd_panel)
 
     a = ap.parse_args(argv)
     a.fn(a)

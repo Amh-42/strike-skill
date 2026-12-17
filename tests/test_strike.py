@@ -291,6 +291,54 @@ class Render(Base):
         self.assertTrue(run("check", str(path))["ok"])
 
 
+class Panel(Base):
+    def test_panel_data(self):
+        self.ranked_titles()
+        path = Path(run("render"))
+        text = path.read_text().replace("\nH \n", "\nH Month-end takes days.\n", 1)
+        path.write_text(text)
+        data = S.panel_data(S.load_config())
+        self.assertEqual(len(data["jobs"]), 13)
+        first = data["jobs"][0]
+        self.assertEqual(first["stats"]["maxProposals"], 50)
+        self.assertTrue(first["checks"])
+        self.assertIn("H Month-end takes days.", first["script"])
+        self.assertEqual([f["key"] for f in data["settings"]][0], "max_proposals")
+
+    def test_apply_settings_validates(self):
+        cfg = S.load_config()
+        self.assertEqual(S.apply_settings(cfg, {"max_proposals": 20, "avoid_countries": ["Pakistan", " PAK "]}),
+                         {"max_proposals": 20, "avoid_countries": ["Pakistan", "PAK"]})
+        self.assertEqual(S.load_config()["max_proposals"], 20)
+        for bad in ({"name": "x"}, {"max_hours": -1}, {"min_fit": 3}, {"target": "20"}, {"avoid_countries": "India"}):
+            with self.assertRaises(ValueError):
+                S.apply_settings(S.load_config(), bad)
+
+    def test_server_needs_token(self):
+        import threading
+        import urllib.error
+        import urllib.request
+        self.ranked_titles()
+        srv, token = S.make_server(0, 1)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        try:
+            self.assertIn(b"apply panel", urllib.request.urlopen(base + "/").read())
+            with self.assertRaises(urllib.error.HTTPError):
+                urllib.request.urlopen(base + "/api/data")
+            req = urllib.request.Request(base + "/api/data", headers={"X-Strike-Token": token})
+            self.assertEqual(len(json.loads(urllib.request.urlopen(req).read())["jobs"]), 13)
+            post = urllib.request.Request(base + "/api/config", data=b'{"max_hours": 12}', method="POST",
+                                          headers={"X-Strike-Token": token, "Content-Type": "application/json"})
+            self.assertEqual(json.loads(urllib.request.urlopen(post).read())["saved"], {"max_hours": 12})
+            evil = urllib.request.Request(base + "/api/config", data=b'{"max_hours": 99}', method="POST")
+            with self.assertRaises(urllib.error.HTTPError):
+                urllib.request.urlopen(evil)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+
 class Terms(Base):
     def test_terms(self):
         res = run("terms")

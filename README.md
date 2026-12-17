@@ -83,6 +83,13 @@ Then say: *"find me Upwork jobs"*, *"strike"*, or *"what should I bid on today?"
 | **6. Proof** | Searches your vault for one real file, repo or number per job. |
 | **7. Write** | Fills a 5-line Loom script per job and lints it with `strike.py check`. |
 | **8. Hand over** | The file path, the top 5, the 1 or 2 to apply to first, and what to check by hand before you spend Connects. |
+| **9. Apply panel** | Say *"apply to 3"*: a local page opens with that job's proposals against your max, Connects cost, the bid range, client checks, the Loom script to copy, and your search limits to edit. You click Apply on Upwork. |
+
+## Apply panel
+
+<img src="assets/panel.png" alt="The strike apply panel: shortlist, job checks, Loom script and search limits" width="100%">
+
+`strike.py panel 3` serves a small page from your own machine (127.0.0.1, standard library only, closes after 30 idle minutes) and opens it in your browser. It shows each shortlisted job against your limits: proposals against your max, Connects cost and what's left after, the bid range with a suggested bid, the client's hire rate, spend and the ratings they give. The Loom script has a copy button. Edit your search limits on the right and save them for the next run. A random token in the URL guards the page's API.
 
 ## What you get
 
@@ -161,6 +168,7 @@ $S brain find                             # find Obsidian vaults
 $S render                                 # write the shortlist file
 $S check ~/Documents/strike/strike-….md   # lint the filled scripts
 $S seen                                   # remember them for next time
+$S panel 3                                # open the apply panel at job 3
 ```
 
 ## Repository
@@ -173,9 +181,10 @@ skills/strike/
 ├── scripts/detail.js             job pages → client and competition details
 ├── scripts/copy.js               moves results to the clipboard for strike.py
 ├── assets/shortlist.md           the output template
+├── assets/panel.html             the apply panel page, served by strike.py panel
 └── references/                   upwork, stages, scoring, loom, second brain, troubleshooting
 examples/                         a config and a real, anonymised shortlist
-tests/                            29 unit tests and 33 fixture jobs (python3 -m unittest discover tests)
+tests/                            32 unit tests and 33 fixture jobs (python3 -m unittest discover tests)
 .claude-plugin/marketplace.json   Claude Code plugin manifest
 ```
 
